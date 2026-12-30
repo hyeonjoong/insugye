@@ -33,7 +33,7 @@ class Agent:
             raise AgentError(f"The agent command was not found: {words[0] if words else '(empty)'}. Set another one with --agent.")
         if "{prompt}" in command and found.lower().endswith((".cmd", ".bat")):
             raise AgentError(f"{words[0]} is a batch file, and Windows would run parts of a prompt given as an argument. Leave out {{prompt}}, so that it goes to standard input.")
-        self.words = [found, *words[1:]]
+        self.words = [os.path.abspath(found), *words[1:]]  # it runs in another folder
 
     def ask(self, prompt: str) -> str:
         self.calls += 1

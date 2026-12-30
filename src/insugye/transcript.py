@@ -42,6 +42,16 @@ def _text(content: Any) -> str:
     return hide_secrets(content) if isinstance(content, str) else ""
 
 
+def _typed_meanwhile(d: Any) -> Any:
+    """A message the user sent while the agent was working is stored as an attachment. Make it an ordinary one."""
+    a = d.get("attachment") if isinstance(d, dict) and d.get("type") == "attachment" else None
+    if not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("commandMode") != "prompt":
+        return d
+    if isinstance(a.get("origin"), dict) and a["origin"].get("kind") != "human":
+        return d
+    return d | {"type": "user", "message": {"content": a.get("prompt")}}
+
+
 def _records(path: Path):
     seen = set()
     with path.open(encoding="utf-8", errors="replace") as f:
@@ -50,6 +60,9 @@ def _records(path: Path):
                 d = json.loads(line)
             except ValueError:
                 continue  # a line cut off while the session is still being written
+            if "\\ud" in line.lower():  # half of an emoji, left by a cut text, cannot be written to a file
+                d = json.loads(re.sub(r"[\ud800-\udfff]", "\ufffd", json.dumps(d, ensure_ascii=False)))
+            d = _typed_meanwhile(d)
             if not isinstance(d, dict) or d.get("type") not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
                 continue
             if d.get("uuid") in seen:

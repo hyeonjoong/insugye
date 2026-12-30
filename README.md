@@ -55,7 +55,11 @@ insugye ask exam.json HANDOFF.md
 insugye report HANDOFF.md.result.json
 ```
 
-`build` refuses to overwrite a file, and `ask` replaces only its own older result. `report --lines` prints only the lines, ready to paste into the note. To try it without a session of your own, use `examples/session.jsonl` with `examples/poor.md` and `examples/good.md`.
+`build` refuses to overwrite a file, and `ask` replaces only its own older result. `report --lines` prints only the lines, ready to paste into the note. To try it without a session of your own, use `examples/session.jsonl` with `examples/poor.md` and `examples/good.md`. They are in the repository and are not installed with pip:
+
+```bash
+git clone https://github.com/hyeonjoong/insugye && cd insugye/examples
+```
 
 To test the summary Claude Code wrote at a compaction, build the exam from what came before it:
 
@@ -82,7 +86,7 @@ Every fact keeps its line number and the passage it comes from. With `--model` t
 
 `ask` runs the agent in an empty folder without tools. "Not in the note" is an allowed answer.
 
-- Paths, commands, branches and numbers are compared by code. A number in another unit, in another order or written as a word goes to a model, as wording does.
+- Paths, commands, branches and numbers are compared by code. A number in another unit, in another order, written as a word or with the opposite limit ("at least 3" against "at most 3") goes to a model, as wording does.
 - Wording (instructions, decisions, open work) is compared by code when it is the same. Otherwise a model compares it and must copy the words that decide it from the answer. If those words are not there, the fact is unclear and does not count as right.
 - An answer that the note does not support counts as missing, also when it is right.
 - For instructions that were not found, a model looks for a place where the note tells the reader to break them ("then push the branch" against "never push"). It must copy the words from the note, which code checks. Then the fact is wrong.
@@ -115,8 +119,8 @@ It checks that paths, branches, commits, `make` targets and npm scripts named in
 
 ## What was tested
 
-- 97 automated tests, with a fake agent and hand-worked results.
-- Claude Haiku on two invented sessions, each with a good and a poor note. The table shows the final version.
+- 125 automated tests, with a fake agent and hand-worked results.
+- Claude Haiku on two invented sessions, each with a good and a poor note. The table was measured with 0.1.0.
 
 | session | note | runs | right | missing | wrong |
 |---|---|---|---|---|---|
@@ -125,7 +129,8 @@ It checks that paths, branches, commits, `make` targets and npm scripts named in
 | Korean session, 13 facts | good | 2 | 13, 13 | 0, 0 | 0, 0 |
 | Korean session, 13 facts | poor | 2 | 1, 1 | 8, 8 | 4, 4 |
 
-- Neither session is an independent test of this version. The questions and the instructions to the reader were tuned on the English one. The Korean one was written later by a reviewer, and its first round found an error: the good note got 7 and 13 of 13. In the run with 7, Haiku had answered in English with the Korean original in parentheses, and the grader counted that as not in the note. This was fixed and the round repeated, which gave the table above. The poor note got 2 and 2 right in the first round.
+- With 0.1.1 the English example was run once more with each note. The poor note got the same 1, 10 and 3. The good note got 13 of 14: the model that compares wording counted "Never push." as missing although the note says it. In a third invented session, a note with "at least 3" against the user's "at most 3" was found wrong, and two limits in other words were found right.
+- Neither session in the table is an independent test of this version. The questions and the instructions to the reader were tuned on the English one. The Korean one was written later by a reviewer, and its first round found an error: the good note got 7 and 13 of 13. In the run with 7, Haiku had answered in English with the Korean original in parentheses, and the grader counted that as not in the note. This was fixed and the round repeated, which gave the table above. The poor note got 2 and 2 right in the first round.
 - The Korean session is not in this repository. It has 15 facts. The control without a note guessed 2 of them (24 hours, and UTF-8 with BOM), and they were dropped. In the English one nothing was guessed.
 - Runs differ. Whether a vague line ("put a button on the screen") states a task was judged differently in the two rounds.
 
@@ -137,7 +142,7 @@ This shows that the exam tells good notes from poor ones on two small invented s
 - Picking out instructions is pattern matching. It misses some, keeps some that did not matter, and does not notice when a later message lifts an earlier rule. Look through `exam.json` and delete what is not worth asking.
 - Files changed by a shell command or by a subagent are not in the list of changed files. If the note names one that no edit or command in the session names, it is reported as misleading, so check that line.
 - Whether a note breaks an instruction in passing is found by a model, which can miss it. With `--no-judge` such an instruction counts as missing.
-- Code compares commands, paths and numbers without understanding the sentence around them. "At least 3" and "at most 3" are both 3.
+- Code compares commands, paths and numbers without understanding the sentence around them. Of the words around a number it knows only units and the common words for limits, such as "at least", "up to", "이상" and "이하". "3 per user" and "3 in total" are both 3. Amounts such as "$1,200" are not asked as numbers.
 - One run is one sample. Results vary between runs and models.
 - The exam and the result contain passages from your session, and `ask` sends the questions and the note to the agent. With `--model`, `build` sends a shortened transcript. Common forms of keys and passwords in the session are blanked out, but not all (`mysql -pSECRET` is not). The note is sent as it is. Look before you share a file.
 - A note can contain text aimed at the agent that answers. The agent has no tools, is told not to follow it, and its answers are checked against the note, but this was not tested with hostile notes.

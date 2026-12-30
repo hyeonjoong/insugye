@@ -32,7 +32,7 @@ RULE = re.compile(
     r"|하지\s?(?:마|말)|지\s?(?:마(?:라|세요|십시오)?(?:\W|$)|말(?:고|아|라|것|\s))|금지|절대(?!\s?(?:경로|값|적|주소))|반드시|항상|무조건|꼭\s|면\s?안\s?(?:돼|되|된|됩)|앞으로는|만\s?(?:써|사용|고쳐|수정|건드)|물어보(?:고|지)|허락|확인받",
     re.I,
 )
-NUMBER = re.compile(r"(?!(?<=\()\d\))(?<![\w./:#$-])\d[\d,]*(?:\.\d+)*%?(?![-/:]\d|\d|\.\w|_)")
+NUMBER = re.compile(r"(?!(?<=\()\d\))(?<![\w./:#$-])(?<!\d,)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*%?(?![-/:,]\d|\d|\.\w|_)")
 SCRATCH = re.compile(r"(?:^|/)(?:tmp|temp|scratchpad|\.claude)/", re.I)
 
 
@@ -119,17 +119,20 @@ def _tests(ev: list[Event]) -> list[dict]:
         if counts and any(counts):
             p, f = counts
             shown = f"{p} passed" + (f", {f} failed" if f else "")
-            line = next(x for x in reversed(e.out.splitlines()) if re.search(r"\d+ (?:passed|failed)|Ran \d+|=\d+", x))
-            out.append(question("result", [fact([[str(p), str(f)] if f else [str(p)]], shown, f"Last test run: {shown}", src(e, line.strip()), _refuse(p, f))]))
+            lines = [x.strip() for x in e.out.splitlines() if re.search(r"\d+ (?:passed|failed)|Ran \d+|=\d+", x)]
+            line = "; ".join(x for x in lines if x.startswith("test result:")) or lines[-1]  # cargo prints one line per part
+            out.append(question("result", [fact([[str(p), str(f)], [str(p), str(p + f)]] if f else [[str(p)]], shown, f"Last test run: {shown}", src(e, line), _refuse(p, f))]))
             break
     return out
 
 
 def _refuse(p: int, f: int) -> str:
-    """Failures after a green run, or the two numbers the wrong way round."""
+    """Failures after a green run, "38 of 41 passed" when all 41 passed, or the two numbers the wrong way round."""
     bad = r"(?:개)?(?: tests?)? ?(?:fail|error|실패)"
     if not f:
-        return rf"\b[1-9]\d*{bad}"
+        other = rf"(?!{p}(?!\d))[1-9]\d*"
+        return (rf"(?<!of )(?<!/)\b[1-9]\d*{bad}|\b{other} ?(?:/|(?:out )?of) ?(?:the )?{p}(?!\d)|\b{p}개? ?중(?:에서?)? ?{other}"
+                rf"|(?:fail(?:ed|ures?)|errors?)[:=] ?{other}|실패[:=]? ?{other}")
     return "" if p == f else rf"\b{p}{bad}|\b{f}(?:개)?(?: tests?)? ?(?:pass|통과|성공)"
 
 

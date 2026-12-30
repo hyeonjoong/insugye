@@ -84,12 +84,14 @@ def failed_command(command: str) -> str | None:
 
 
 def test_counts(output: str) -> tuple[int, int] | None:
-    """(passed, failed) from the last summary of pytest, jest, vitest, cargo or unittest output."""
+    """(passed, failed) from the last summary of pytest, jest, vitest, cargo or unittest output. Errors count as failed."""
+    if parts := re.findall(r"^\s*test result: .*?\b(\d+) passed; (\d+) failed", output, re.M):  # cargo: one line for each part of the suite
+        return sum(int(p) for p, _ in parts), sum(int(f) for _, f in parts)
     passed, failed = re.findall(r"\b(\d+) passed\b", output), re.findall(r"\b(\d+) failed\b", output)
     if passed or failed:
         # The last line that has a count is the total. Take both numbers from it.
         last = [x for x in output.splitlines() if re.search(r"\b\d+ (?:passed|failed)\b", x)][-1]
-        p, f = re.search(r"\b(\d+) passed\b", last), re.search(r"\b(\d+) failed\b", last)
+        p, f = re.search(r"\b(\d+) passed\b", last), re.search(r"\b(\d+) failed\b", last) or re.search(r"\b(\d+) errors?\b", last)
         return int(p[1]) if p else 0, int(f[1]) if f else 0
     ran = re.findall(r"\bRan (\d+) tests?\b", output)
     if ran:

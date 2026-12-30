@@ -10,7 +10,7 @@ from .transcript import InputError
 
 def read_text(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")  # some editors on Windows add a mark at the start
     except UnicodeDecodeError:
         raise InputError(f"{path} is not a UTF-8 text file.") from None
 

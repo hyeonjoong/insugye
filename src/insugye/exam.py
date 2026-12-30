@@ -69,6 +69,12 @@ UNITS = [
     r"ms|msecs?|milliseconds?|밀리초.*", r"s|secs?|seconds?|초.*", r"m|mins?|minutes?|분.*", r"h|hrs?|hours?|시간.*", r"d|days?|일.*", r"weeks?|주.*", r"months?|개월.*|달.*",
     r"kb|kib", r"mb|mib", r"gb|gib", r"tb|tib",
 ]
+# Words around a number that make it a limit. "more than" and the like turn round after a "not".
+LOWER = r"(?:at least|(?:no|not) (?:less|fewer) than|minimum(?: of)?|min|최소(?:한)?|적어도)"
+UPPER = r"(?:at most|(?:no|not) more than|up to|maximum(?: of)?|max|최대(?:한)?|많아야)"
+ABOVE, BELOW = r"(?:more than|over|above|exceed)", r"(?:less than|fewer than|under|below)"
+ABOVE_AFTER, BELOW_AFTER = r"(?:or (?:more|higher|longer)|이상|초과)", r"(?:or (?:less|fewer|lower|shorter)|이하|이내|미만|까지)"
+NEGATED = re.compile(r"\b(?:not|never|no|cannot|without)\b|n't\b|지\s?(?:마|말|않)|안\s?(?:돼|되|된|됩)|금지", re.I)
 TIMES = [r"%|percent|퍼센트.*|프로.*", r"k|thousand|천.*", r"만.*", r"million|백만.*", r"억.*"]
 
 
@@ -114,6 +120,31 @@ def values(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def limits(text: str) -> dict[str, set[str]]:
+    """Numbers that are a limit: "at least 3, at most 1,000" gives {"3": {"min"}, "1000": {"max"}}."""
+    out: dict[str, set[str]] = {}
+    for m in NUMBER.finditer(text):
+        before, after = re.split(r"[.!?;,\n]", text[max(0, m.start() - 200) : m.start()])[-1], re.split(r"[.!?;,\n]", text[m.end() : m.end() + 200])[0]
+        side = ""
+        if re.search(rf"\b{LOWER}\W*$", before, re.I) or re.match(rf"\s*\w*\s*{LOWER}\b", after, re.I):
+            side = "min"
+        elif re.search(rf"\b{UPPER}\W*$", before, re.I) or re.match(rf"\s*\w*\s*{UPPER}\b", after, re.I):
+            side = "max"
+        else:
+            above = re.search(rf"\b{ABOVE}\W*$", before, re.I) or re.match(rf"\s*\w*?\s*{ABOVE_AFTER}", after, re.I)
+            if above or re.search(rf"\b{BELOW}\W*$", before, re.I) or re.match(rf"\s*\w*?\s*{BELOW_AFTER}", after, re.I):
+                side = "min" if bool(above) != bool(NEGATED.search(before + " _ " + after)) else "max"
+        if side:
+            out.setdefault(m[0].replace(",", "").rstrip("%"), set()).add(side)
+    return out
+
+
+def other_limit(asked: str, said: str) -> bool:
+    """Is a number that is an upper limit in one text only a lower limit in the other?"""
+    a, b = limits(asked), limits(said)
+    return any(a[n].isdisjoint(b[n]) for n in a.keys() & b.keys())
+
+
 def compare_numbers(answer: str, f: dict, question: str) -> str:
     """right, wrong or unclear. Unclear when a person would have to look: other order, other unit, words instead of digits."""
     filled = question
@@ -151,14 +182,18 @@ def grade(questions: list[dict], answers: dict[str, dict], note: str | None, jud
             if q["kind"] == "number" and note is not None:
                 in_note = all(has_exact(note, n.rstrip("%")) for n in f["accept"][0])
             number = compare_numbers("; ".join(said), f, q["question"]) if q["kind"] == "number" and said else ""
+            turned = number == "right" and other_limit(f["source"]["quote"], "\n".join([*said, quote if note is not None and supported(quote, note) else ""]))
+            if turned:  # "at least 3" against "at most 3": the bare numbers would not show the difference
+                number = "unclear"
+                r |= {"expected": f["source"]["quote"], "answer": quote or r["answer"]}
             if row is None:
                 r |= {"verdict": "unclear", "remark": "The reader skipped this question."}
             elif number == "unclear" or number == "right" and not in_note and supported(quote, note):
-                shown = "; ".join(said) if number == "unclear" else quote  # "forty-five" in the note, 45 in the answer
+                shown = r["answer"] if number == "unclear" else quote  # "forty-five" in the note, 45 in the answer
                 if note is not None and not _from_note(shown, quote, note):
                     r |= {"verdict": "missing", "remark": "The reader answered with something the note does not say."}
                 else:
-                    r |= {"verdict": "unclear", "remark": "The number is there in another form, order or unit, and no model compared it. Check it by hand."}
+                    r |= {"verdict": "unclear", "remark": "The number is there, but its form, order, unit or limit (at least, at most) differs, and no model compared it. Check it by hand."}
                     unsure.append((r, shown))
             elif number == "right" or not number and any(states(x, f, exact) for x in [*said, "; ".join(said)]):
                 if in_note or not exact and kept:

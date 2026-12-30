@@ -73,10 +73,25 @@ def supported(said: str, note: str) -> bool:
     return any(len(want & _grams(" ".join(parts[i : i + 2]))) / len(want) >= 0.7 for i in range(len(parts)))
 
 
+def _untagged(text: str) -> str:
+    """Without <tag>...</tag> blocks. By hand, because one pattern for it takes minutes on a long paste with many open tags."""
+    out, at, never_closed = [], 0, set()
+    for m in re.finditer(r"<([a-zA-Z][\w-]*)\b[^<>]*>", text):
+        if m.start() < at or m[1] in never_closed:
+            continue
+        end = text.find(f"</{m[1]}>", m.end())
+        if end < 0:
+            never_closed.add(m[1])
+            continue
+        out += [text[at : m.start()], "\n"]
+        at = end + len(m[1]) + 3
+    return "".join(out) + text[at:]
+
+
 def prose(text: str) -> list[str]:
     """Sentences a person typed. Code blocks, tagged blocks, quotes, tables and stack traces are skipped."""
     text = re.sub(r"```.*?(?:```|\Z)", "\n", text, flags=re.S)
-    text = re.sub(r"<([a-zA-Z][\w-]*)\b[^>]*>.*?</\1>", "\n", text, flags=re.S)
+    text = _untagged(text)
     out: list[str] = []
     for line in text.split("\n"):
         if re.match(r"\s*(?:>|\||\$ |at |File |Traceback)", line):

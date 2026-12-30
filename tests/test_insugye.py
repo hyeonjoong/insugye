@@ -1,7 +1,9 @@
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -11,9 +13,10 @@ from insugye.agent import Agent, AgentError, find_json
 from insugye.build import NUMBER, add_model_questions, build
 from insugye.cli import main
 from insugye.exam import collect, extras, grade
+from insugye.files import read_text
 from insugye.lint import lint
 from insugye.shell import failed_command, test_command, test_counts
-from insugye.text import has_exact, hide_secrets, supported
+from insugye.text import has_exact, hide_secrets, prose, supported
 from insugye.transcript import cut_at_compaction, read
 
 test_command.__test__ = test_counts.__test__ = False
@@ -220,7 +223,9 @@ def test_number_right_wrong_missing():
 
 def number_question(sentence):
     nums = NUMBER.findall(sentence)
-    return q("number", ([nums], ", ".join(nums)), text=f'Fill in the blank: "{NUMBER.sub("____", sentence)}"')
+    out = q("number", ([nums], ", ".join(nums)), text=f'Fill in the blank: "{NUMBER.sub("____", sentence)}"')
+    out["facts"][0]["source"]["quote"] = sentence
+    return out
 
 
 @pytest.mark.parametrize(("sentence", "answer", "want"), [
@@ -538,3 +543,87 @@ def test_repo_state_questions(repo, tmp_path, capsys):
     out = tmp_path / "e.json"
     assert main(["build", str(EXAMPLES / "session.jsonl"), "--repo", str(repo), "-o", str(out)]) == 0
     assert shown(json.loads(out.read_text(encoding="utf-8")), "uncommitted") == ["rates/client.py", "한글.txt"]
+
+
+# found in the second look, fixed in 0.1.1
+
+@pytest.mark.parametrize(("sentence", "note", "want"), [
+    ("Retry at most 3 times.", "Retry at least 3 times.", "unclear"), ("Retry at most 3 times.", "Retry up to 3 times.", "right"), ("Retry at most 3 times.", "3 retries.", "right"),
+    ("Do not retry more than 3 times.", "Retry at most 3 times.", "right"), ("Do not retry more than 3 times.", "Retry 3 or more times.", "unclear"),
+    ("재시도는 최대 3번이야.", "재시도는 3번 이상 한다.", "unclear"), ("3번 이상 시도하지 마.", "최대 3번 시도한다.", "right"), ("Wait 1,000 ms or more.", "Wait no more than 1000 ms.", "unclear"),
+])
+def test_the_same_number_with_the_opposite_limit_is_not_right(sentence, note, want):
+    bare = NUMBER.search(note)[0]
+    assert verdicts(number_question(sentence), bare, note, quote=note) == [want]
+
+
+def test_the_judge_sees_both_sentences_when_the_limit_differs():
+    class Judge:
+        def ask(self, prompt):
+            assert '"fact": "Retry at most 3 times.", "answer": "Retry at least 3 times."' in prompt
+            return json.dumps({"verdicts": [{"id": "q1.1", "verdict": "different", "words": "at least 3 times"}]})
+
+    row = grade([number_question("Retry at most 3 times.")], {"q1": {"answer": "3", "quote": "Retry at least 3 times."}}, "Retry at least 3 times.", Judge())[0]
+    assert (row["verdict"], row["expected"], row["answer"]) == ("wrong", "Retry at most 3 times.", "Retry at least 3 times.")
+
+
+@pytest.mark.parametrize(("out", "answer", "want"), [
+    ("41 passed", "38 of 41 passed", "wrong"), ("41 passed", "38/41 passed", "wrong"), ("41 passed", "41개 중 38개 통과", "wrong"), ("41 passed", "41 passed, failed: 2", "wrong"),
+    ("41 passed", "41/41 passed", "right"), ("41 passed", "41개 중 41개 통과", "right"), ("41 passed", "41 passed, 0 failed", "right"), ("41 passed", "0 failed, 41 passed", "right"),
+    ("41 passed", "실패 0, 통과 41", "right"), ("2 failed, 39 passed", "39 of 41 passed", "right"), ("39 passed, 1 error", "39 passed", "wrong"), ("39 passed, 1 error", "39 passed, 1 error", "right"),
+])
+def test_part_of_the_tests_is_not_all_of_them(tmp_path, out, answer, want):
+    exam = build(read(session(tmp_path, bash("pytest", out))))
+    result = next(x for x in exam["questions"] if x["kind"] == "result") | {"id": "q1"}
+    assert verdicts(result, answer, answer) == [want]
+
+
+def test_cargo_prints_one_result_for_each_part(tmp_path):
+    out = "test result: ok. 50 passed; 0 failed; 0 ignored\n   Doc-tests x\ntest result: ok. 2 passed; 0 failed; 0 ignored"
+    exam = build(read(session(tmp_path, bash("cargo test", out))))
+    assert shown(exam, "result") == ["52 passed"]
+
+
+def test_money_lists_and_commas_after_a_number():
+    assert NUMBER.findall("It costs $1,200. Keep 45, please. Ports 1,2,3 and -1,500. Up to 12,000 rows.") == ["45", "12,000"]
+
+
+def test_messages_sent_while_the_agent_works_are_read(tmp_path):
+    def queued(text, mode="prompt", kind="human"):
+        return {"type": "attachment", "cwd": "/w", "attachment": {"type": "queued_command", "commandMode": mode, "prompt": text, "origin": {"kind": kind}}}
+
+    rows = [{"type": "user", "message": {"content": "The limit must be 30 rows."}}, queued("The limit must be 50 rows."), queued("Never push."),
+            queued("Never read this.", mode="task-notification"), queued("Never read that.", kind="peer")]
+    f = tmp_path / "s.jsonl"
+    f.write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
+    exam = build(read(f))
+    assert shown(exam, "number") == ["50"]
+    assert shown(exam, "constraint") == ["Never push."]
+
+
+def test_half_an_emoji_does_not_stop_the_build(tmp_path):
+    f = tmp_path / "s.jsonl"
+    f.write_text(json.dumps({"type": "user", "message": {"content": "Never push \ud83d this branch."}}), encoding="utf-8")
+    assert main(["build", str(f), "-o", str(tmp_path / "e.json")]) == 0
+    assert shown(json.loads((tmp_path / "e.json").read_text(encoding="utf-8")), "constraint") == ["Never push \ufffd this branch."]
+
+
+def test_tagged_blocks_are_skipped_and_many_open_tags_take_no_time():
+    assert prose("Keep it. <log a='1'>never</log> Go on.\n<b>no</b> <p> yes") == ["Keep it.", "Go on.", "<p> yes"]
+    start = time.monotonic()
+    prose("<a " * 60_000 + "<b>" * 60_000)
+    assert time.monotonic() - start < 5
+
+
+def test_a_byte_order_mark_is_no_problem(tmp_path):
+    f = tmp_path / "n.md"
+    f.write_bytes(b"\xef\xbb\xbf# Goal")
+    assert read_text(f) == "# Goal"
+
+
+def test_an_agent_given_by_a_relative_path_is_found(tmp_path, monkeypatch):
+    name = "answer.bat" if os.name == "nt" else "answer.sh"
+    (tmp_path / name).write_text("@echo fine\n" if os.name == "nt" else "#!/bin/sh\ncat > /dev/null\necho fine\n", encoding="utf-8")
+    (tmp_path / name).chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    assert Agent(f".\\{name}" if os.name == "nt" else f"./{name}").ask("hello") == "fine"
