@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "insugye"
-version = "0.1.1"
+version = "0.1.2"
 description = "An exam for handoff notes: finds what the next agent session would not know, with the lines to add."
 readme = "README.md"
 license = "MIT"

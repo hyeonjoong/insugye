@@ -41,8 +41,9 @@ def fact(accept: list[list[str]], shown: str, line: str, source: dict[str, Any],
     return {"refuse": refuse, "accept": accept, "shown": shown, "add": line, "source": source}
 
 
-def src(e: Event, quote: str) -> dict[str, Any]:
-    return {"line": e.line, "who": "user" if e.kind in ("user", "choice") else "agent", "quote": short(quote)}
+def src(e: Event, quote: str, line: int = 0) -> dict[str, Any]:
+    """line: where the quote stands, if that is not the line of the event itself."""
+    return {"line": line or e.line, "who": "user" if e.kind in ("user", "choice") else "agent", "quote": short(quote)}
 
 
 def question(kind: str, facts: list[dict], text: str = "", **more: Any) -> dict[str, Any]:
@@ -93,8 +94,8 @@ def _files(ev: list[Event], folder: str) -> list[dict]:
     for rel, es in sorted(edits.items(), key=lambda x: -len(x[1])):
         name = PurePosixPath(rel).name
         accept = [[rel]] + ([[name]] if names.count(name) == 1 and name != rel else [])
-        why = next((e.why for e in reversed(es) if e.why), "")
-        facts.append(fact(accept, rel, f"Changed file: {rel}", src(es[-1], why or f"edited {rel}")))
+        why, at = next(((e.why, e.why_line) for e in reversed(es) if e.why), ("", 0))
+        facts.append(fact(accept, rel, f"Changed file: {rel}", src(es[-1], why or f"edited {rel}", at)))
     return _capped("file", facts, known=sorted(known))
 
 
@@ -121,7 +122,7 @@ def _tests(ev: list[Event]) -> list[dict]:
             shown = f"{p} passed" + (f", {f} failed" if f else "")
             lines = [x.strip() for x in e.out.splitlines() if re.search(r"\d+ (?:passed|failed)|Ran \d+|=\d+", x)]
             line = "; ".join(x for x in lines if x.startswith("test result:")) or lines[-1]  # cargo prints one line per part
-            out.append(question("result", [fact([[str(p), str(f)], [str(p), str(p + f)]] if f else [[str(p)]], shown, f"Last test run: {shown}", src(e, line), _refuse(p, f))]))
+            out.append(question("result", [fact([[str(p), str(f)], [str(p), str(p + f)]] if f else [[str(p)]], shown, f"Last test run: {shown}", src(e, line, e.out_line), _refuse(p, f))]))
             break
     return out
 
@@ -261,7 +262,7 @@ def add_model_questions(exam: dict[str, Any], s: Session, agent: Agent, n: int =
             continue
         e = next(e for e in s.events if has_words(e.text + "\n" + (e.out if e.ok is False else ""), r["quote"]))
         a = r["answer"].strip()
-        q = question(r["kind"], [fact([[a]], a, f'{r["question"].strip()} {a}', src(e, r["quote"]))], r["question"].strip())
+        q = question(r["kind"], [fact([[a]], a, f'{r["question"].strip()} {a}', src(e, r["quote"], 0 if has_words(e.text, r["quote"]) else e.out_line))], r["question"].strip())
         exam["questions"].append(q | {"written_by": "model"})
         kept += 1
     number(exam)

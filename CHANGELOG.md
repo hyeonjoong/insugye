@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-30)
+
+- The line number after "source:" could be too high or too low by one or more: words that the agent said before an edit were given the line of the edit, and the result of a test run the line of its command. The number is now the line of the session file where the quoted text stands. Build an exam again to correct its numbers.
+- README: the example for `lint` said 8 findings, but the files in `examples/` give 9.
+
 ## 0.1.1 (2026-12-30)
 
 Wrong results that were fixed:

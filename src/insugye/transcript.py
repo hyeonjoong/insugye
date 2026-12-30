@@ -25,6 +25,8 @@ class Event:
     ok: bool | None = None  # commands and edits: did it work. None when unknown or refused
     out: str = ""
     why: str = ""  # what the agent said just before
+    out_line: int = 0  # the output and the words before it stand on lines of their own
+    why_line: int = 0
     data: Any = None
 
 
@@ -76,7 +78,7 @@ def read(path: Path) -> Session:
     s = Session()
     calls: dict[str, Event] = {}
     tasks: dict[str, dict] = {}
-    said = ""
+    said, said_at = "", 0
     for n, d in _records(path):
         s.folder = s.folder or str(d.get("cwd") or "")
         s.branch = str(d.get("gitBranch") or s.branch)
@@ -96,22 +98,22 @@ def read(path: Path) -> Session:
             continue
         for b in blocks:
             if b.get("type") == "text" and str(b.get("text", "")).strip():
-                said = _text([b])
+                said, said_at = _text([b]), n
                 s.events.append(Event(n, "agent", said))
             elif b.get("type") == "tool_use":
-                _call(s, n, b, said, calls, tasks)
+                _call(s, n, b, said, said_at, calls, tasks)
     return s
 
 
-def _call(s: Session, n: int, b: dict, said: str, calls: dict[str, Event], tasks: dict[str, dict]) -> None:
+def _call(s: Session, n: int, b: dict, said: str, said_at: int, calls: dict[str, Event], tasks: dict[str, dict]) -> None:
     name, i = b.get("name"), b.get("input")
     if not isinstance(i, dict):
         return
     e = None
     if name in ("Bash", "PowerShell"):
-        e = Event(n, "command", hide_secrets(str(i.get("command", ""))), why=said)
+        e = Event(n, "command", hide_secrets(str(i.get("command", ""))), why=said, why_line=said_at)
     elif name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-        e = Event(n, "edit", str(i.get("file_path") or i.get("notebook_path") or ""), why=said)
+        e = Event(n, "edit", str(i.get("file_path") or i.get("notebook_path") or ""), why=said, why_line=said_at)
     elif name == "AskUserQuestion":
         e = Event(n, "choice", "")
     elif name == "TodoWrite" and isinstance(i.get("todos"), list):
@@ -135,7 +137,7 @@ def _result(s: Session, n: int, b: dict, extra: Any, calls: dict[str, Event], ta
     e = calls.get(str(b.get("tool_use_id")))
     if e is None:
         return
-    e.out = _text(b.get("content"))
+    e.out, e.out_line = _text(b.get("content")), n
     e.ok = not b.get("is_error")
     if b.get("is_error") and DENIED.search(e.out[:400]):
         e.ok = None

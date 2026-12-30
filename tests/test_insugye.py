@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -627,3 +628,26 @@ def test_an_agent_given_by_a_relative_path_is_found(tmp_path, monkeypatch):
     (tmp_path / name).chmod(0o755)
     monkeypatch.chdir(tmp_path)
     assert Agent(f".\\{name}" if os.name == "nt" else f"./{name}").ask("hello") == "fine"
+
+
+# found by a check of the public install, fixed in 0.1.2
+
+def test_source_lines_are_the_lines_where_the_quotes_stand():
+    lines = (EXAMPLES / "session.jsonl").read_text(encoding="utf-8").splitlines()
+    exam = build(read(EXAMPLES / "session.jsonl"))
+    by_kind = {q["kind"]: [f["source"] for f in q["facts"]] for q in exam["questions"]}
+    assert [s["line"] for s in by_kind["file"]] == [22, 13, 17]
+    assert (by_kind["test"][0]["line"], by_kind["result"][0]["line"]) == (25, 26)
+    for s in by_kind["file"] + by_kind["test"] + by_kind["result"] + by_kind["constraint"] + by_kind["open"]:
+        assert s["quote"] in lines[s["line"] - 1]
+
+
+def test_the_lint_example_in_the_readme_is_what_lint_prints(tmp_path, monkeypatch, capsys):
+    shutil.copytree(EXAMPLES, tmp_path / "examples")
+    monkeypatch.chdir(tmp_path / "examples")
+    assert main(["lint", "poor.md", "--repo", "."]) == 1
+    printed = capsys.readouterr().out.splitlines()
+    readme = (EXAMPLES.parent / "README.md").read_text(encoding="utf-8")
+    block = re.search(r"```\n(poor\.md:3: vague.*?)\n```", readme, re.S)[1].splitlines()
+    start = block.index("...")
+    assert printed[:start] == block[:start] and block[start + 1 :] == [printed[-1]] == ["9 findings."]

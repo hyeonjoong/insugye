@@ -107,19 +107,22 @@ The default is the same line without `--model haiku`. One `ask` takes up to 5 ca
 insugye lint HANDOFF.md --repo .
 ```
 
+In `examples/`, `insugye lint poor.md --repo .` prints this, shortened:
+
 ```
 poor.md:3: vague: "fixed the bug" is vague: which one, where, and what was the cause.
 poor.md:3: vague: "should work" is vague: was it checked, and with which command.
+poor.md:5: path: rates/client.py does not exist.
 poor.md:5: path: rates/http.py does not exist.
 ...
-8 findings.
+9 findings.
 ```
 
 It checks that paths, branches, commits, `make` targets and npm scripts named in the note exist, and that commands in shell blocks are installed. It also reports vague words (English and Korean) and missing sections. The exit code is 1 when something was found.
 
 ## What was tested
 
-- 125 automated tests, with a fake agent and hand-worked results.
+- 127 automated tests, with a fake agent and hand-worked results.
 - Claude Haiku on two invented sessions, each with a good and a poor note. The table was measured with 0.1.0.
 
 | session | note | runs | right | missing | wrong |
